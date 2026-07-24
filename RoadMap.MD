@@ -26,13 +26,13 @@
 
 ## Уровень 4 — «Конфигурация вместо хардкода» (User-Friendly)
 Цель: больше не менять код ради настройки порта или папки.
-- Добавить файл `config.yaml` или `config.json` рядом с программой.
+- Добавить файл `config.yaml` или `config.json` рядом с программой. :white_check_mark:
 - В конфиге описать параметры:
-  - `port: 8080`
-  - `directory: ./FileShare`
+  - `port: 8080` :white_check_mark:
+  - `directory: ./FileShare` :white_check_mark:
   - `auth: true`
   - `password: "123"`
-- Внедрить `github.com/spf13/viper` для чтения конфигурации.
+- Внедрить `github.com/spf13/viper` для чтения конфигурации. :white_check_mark:
 - Сделать сервер гибким и удобным для пользователей.
 
 ## Уровень 5 — «Логи и мониторинг» (SysAdmin friendly)
