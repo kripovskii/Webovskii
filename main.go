@@ -5,6 +5,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+
+	"github.com/spf13/viper"
 )
 
 type FileInfo struct {
@@ -12,10 +15,21 @@ type FileInfo struct {
 	Size int64
 }
 
+type Config struct {
+	Port      int64  `mapstructure:"port"`
+	Directory string `mapstructure:"directory"`
+}
+
 func main() {
 
+	config, err := loadConfig()
+	if err != nil {
+		fmt.Println("Error loading config:", err)
+		return
+	}
+
 	fmt.Println("Starting Web Server...")
-	files, err := scanDirectory("./FileShare/")
+	files, err := scanDirectory(config.Directory)
 	if err != nil {
 		fmt.Println("Error scanning directory:", err)
 		return
@@ -28,8 +42,9 @@ func main() {
 	for _, file := range files {
 		fmt.Printf("File: %s, Size: %d bytes\n", file.Name, file.Size)
 	}
+	address := fmt.Sprintf(":%d", config.Port)
 
-	fmt.Println("Server is running on http://localhost:8080")
+	fmt.Println("Server is running on http://localhost" + address)
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
@@ -54,7 +69,7 @@ func main() {
 				return
 			}
 
-			filePath := "./FileShare/" + requestedFileName
+			filePath := filepath.Join(config.Directory, requestedFileName)
 			file, err := os.Open(filePath)
 			if err != nil {
 				http.Error(w, "Error opening file", http.StatusInternalServerError)
@@ -65,8 +80,34 @@ func main() {
 			io.Copy(w, file)
 		}
 	})
-	http.ListenAndServe(":8080", nil)
+	http.ListenAndServe(address, nil)
 
+}
+
+func loadConfig() (*Config, error) {
+	viper.SetConfigName("config")
+	viper.SetConfigType("yaml")
+	viper.AddConfigPath(".")
+
+	viper.SetDefault("port", 8080)
+	viper.SetDefault("directory", "./FileShare/")
+
+	if err := viper.ReadInConfig(); err != nil {
+		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
+			fmt.Println("Config file not found, using default values.")
+		} else {
+			fmt.Println("Error reading config file:", err)
+			return nil, err
+		}
+	}
+
+	var config Config
+	if err := viper.Unmarshal(&config); err != nil {
+		fmt.Println("Error unmarshalling config:", err)
+		return nil, err
+	}
+
+	return &config, nil
 }
 
 func scanDirectory(path string) ([]FileInfo, error) {
