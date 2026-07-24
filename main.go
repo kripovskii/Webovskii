@@ -1,7 +1,9 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
+	"html/template"
 	"io"
 	"net/http"
 	"os"
@@ -11,10 +13,15 @@ import (
 	"github.com/spf13/viper"
 )
 
+//go:embed index.html
+var htmlTemplate string
+
 type FileInfo struct {
-	Name  string
-	Size  int64
-	IsDir bool
+	Name          string
+	Link          string
+	Size          int64
+	FormattedSize string
+	IsDir         bool
 }
 
 type Config struct {
@@ -22,11 +29,23 @@ type Config struct {
 	Directory string `mapstructure:"directory"`
 }
 
+type PageData struct {
+	ShowBack bool
+	BackLink string
+	Files    []FileInfo
+}
+
 func main() {
 
 	config, err := loadConfig()
 	if err != nil {
 		fmt.Println("Error loading config:", err)
+		return
+	}
+
+	tpl, err := template.New("webpage").Parse(htmlTemplate)
+	if err != nil {
+		fmt.Println("Error parsing template:", err)
 		return
 	}
 
@@ -71,14 +90,16 @@ func main() {
 				return
 			}
 
-			fmt.Fprintln(w, "<h1>File Share Service</h1>")
+			var pageData PageData
+
 			if r.URL.Path != "/" {
+				pageData.ShowBack = true
 				cleanPath := strings.TrimRight(r.URL.Path, "/")
 				parentPath := filepath.Dir(cleanPath)
 				if parentPath == "." || parentPath == "" {
 					parentPath = "/"
 				}
-				fmt.Fprintf(w, "<a href=\"%s\"> \\.. Back</a><br><br>", parentPath)
+				pageData.BackLink = parentPath
 			}
 
 			for _, file := range files {
@@ -86,12 +107,17 @@ func main() {
 				if r.URL.Path == "/" {
 					link = "/" + file.Name
 				}
-				if file.IsDir {
-					fmt.Fprintf(w, "📁 <a href=\"%s/\">%s/</a><br>", link, file.Name)
-				} else {
-					fmt.Fprintf(w, "📄 <a href=\"%s\">%s</a> (%d bytes)<br>", link, file.Name, file.Size)
-				}
+
+				pageData.Files = append(pageData.Files, FileInfo{
+					Name:          file.Name,
+					Link:          link,
+					FormattedSize: formatFileSize(file.Size),
+					IsDir:         file.IsDir,
+				})
 			}
+
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			tpl.Execute(w, pageData)
 			return
 		}
 
@@ -103,7 +129,26 @@ func main() {
 		defer file.Close()
 		io.Copy(w, file)
 	})
-	http.ListenAndServe(address, nil)
+
+	if err := http.ListenAndServe(address, nil); err != nil {
+		fmt.Println("Server failed to start:", err)
+	}
+}
+
+func formatFileSize(bytes int64) string {
+	if bytes == 0 {
+		return "0 B"
+	}
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
 func loadConfig() (*Config, error) {
