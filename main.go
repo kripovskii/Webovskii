@@ -6,13 +6,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/viper"
 )
 
 type FileInfo struct {
-	Name string
-	Size int64
+	Name  string
+	Size  int64
+	IsDir bool
 }
 
 type Config struct {
@@ -46,42 +48,62 @@ func main() {
 
 	fmt.Println("Server is running on http://localhost" + address)
 
+	rootDir, _ := filepath.Abs(config.Directory)
+
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			fmt.Fprintln(w, "<h1>File Share Service</h1>")
-			for _, file := range files {
-				fmt.Fprintf(w, "<a href=\"%s\">- %s</a><br>", file.Name, file.Name)
+		requestPath := filepath.Join(config.Directory, r.URL.Path[1:])
+		absRequestPath, err := filepath.Abs(requestPath)
+		if err != nil || (!strings.HasPrefix(absRequestPath, filepath.Clean(rootDir)+string(os.PathSeparator)) && absRequestPath != filepath.Clean(rootDir)) {
+			http.NotFound(w, r)
+			return
+		}
+
+		fileInfo, err := os.Stat(absRequestPath)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+
+		if fileInfo.IsDir() {
+			files, err := scanDirectory(absRequestPath)
+			if err != nil {
+				http.Error(w, "Error reading directory", http.StatusInternalServerError)
+				return
 			}
-		} else {
 
-			requestedFileName := r.URL.Path[1:]
+			fmt.Fprintln(w, "<h1>File Share Service</h1>")
+			if r.URL.Path != "/" {
+				cleanPath := strings.TrimRight(r.URL.Path, "/")
+				parentPath := filepath.Dir(cleanPath)
+				if parentPath == "." || parentPath == "" {
+					parentPath = "/"
+				}
+				fmt.Fprintf(w, "<a href=\"%s\"> \\.. Back</a><br><br>", parentPath)
+			}
 
-			allowed := false
-			for _, f := range files {
-				if f.Name == requestedFileName {
-					allowed = true
-					break
+			for _, file := range files {
+				link := filepath.Join(r.URL.Path, file.Name)
+				if r.URL.Path == "/" {
+					link = "/" + file.Name
+				}
+				if file.IsDir {
+					fmt.Fprintf(w, "📁 <a href=\"%s/\">%s/</a><br>", link, file.Name)
+				} else {
+					fmt.Fprintf(w, "📄 <a href=\"%s\">%s</a> (%d bytes)<br>", link, file.Name, file.Size)
 				}
 			}
-
-			if !allowed {
-				http.NotFound(w, r)
-				return
-			}
-
-			filePath := filepath.Join(config.Directory, requestedFileName)
-			file, err := os.Open(filePath)
-			if err != nil {
-				http.Error(w, "Error opening file", http.StatusInternalServerError)
-				return
-			}
-			defer file.Close()
-
-			io.Copy(w, file)
+			return
 		}
+
+		file, err := os.Open(absRequestPath)
+		if err != nil {
+			http.Error(w, "Error opening file", http.StatusInternalServerError)
+			return
+		}
+		defer file.Close()
+		io.Copy(w, file)
 	})
 	http.ListenAndServe(address, nil)
-
 }
 
 func loadConfig() (*Config, error) {
@@ -112,7 +134,8 @@ func loadConfig() (*Config, error) {
 
 func scanDirectory(path string) ([]FileInfo, error) {
 	var fileInfos []FileInfo
-	files, err := os.ReadDir(path)
+	dirToRead := filepath.Clean(path)
+	files, err := os.ReadDir(dirToRead)
 	if err != nil {
 		fmt.Println("Error reading directory:", err)
 		return nil, err
@@ -123,9 +146,15 @@ func scanDirectory(path string) ([]FileInfo, error) {
 		if err != nil {
 			continue
 		}
+		size := int64(0)
+		if !info.IsDir() {
+			size = info.Size()
+		}
+
 		fileInfos = append(fileInfos, FileInfo{
-			Name: info.Name(),
-			Size: info.Size(),
+			Name:  info.Name(),
+			Size:  size,
+			IsDir: info.IsDir(),
 		})
 
 	}

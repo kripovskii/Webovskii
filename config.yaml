@@ -1,2 +1,2 @@
 port: 9090
-directory: /home/kripovskii/Рабочий стол/WebServer/
+directory: ./FileShare
